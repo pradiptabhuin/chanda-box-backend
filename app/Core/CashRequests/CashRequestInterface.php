@@ -7,6 +7,7 @@ use App\Models\CashRequest;
 use App\Models\Event;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\ValidationException;
 
 interface CashRequestInterface
@@ -32,6 +33,7 @@ interface CashRequestInterface
         ?string $note = null,
         PaymentMethod $method = PaymentMethod::Cash,
         ?string $utr = null,
+        ?UploadedFile $screenshot = null,
     ): CashRequest;
 
     /**
@@ -45,7 +47,7 @@ interface CashRequestInterface
     public function reject(User $owner, CashRequest $cashRequest, ?string $reason = null): CashRequest;
 
     /**
-     * The requester withdraws a request that hasn't been handled yet.
+     * The requester withdraws a request that hasn't been handled yet; its screenshot is deleted.
      *
      * @throws ValidationException when the request was already handled
      */

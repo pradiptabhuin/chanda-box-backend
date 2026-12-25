@@ -24,6 +24,7 @@ class CashRequestResource extends JsonResource
             'amount' => (float) $this->amount,
             'method' => $this->method,
             'utr' => $this->utr,
+            'screenshot_url' => $this->screenshotUrl(),
             'note' => $this->note,
             'status' => $this->status,
             'rejection_reason' => $this->rejection_reason,

@@ -30,7 +30,9 @@ class CashRequestReceived extends AppNotification
         $event = $this->cashRequest->event->name;
 
         if ($this->cashRequest->method === PaymentMethod::Upi) {
-            return "{$name} paid ₹{$amount} by UPI for {$event} (UTR {$this->cashRequest->utr}). Check your UPI app and confirm.";
+            $utr = $this->cashRequest->utr === null ? '' : " (UTR {$this->cashRequest->utr})";
+
+            return "{$name} paid ₹{$amount} by UPI for {$event}{$utr}. Check your UPI app and confirm.";
         }
 
         return "{$name} paid ₹{$amount} in cash for {$event}. Please confirm.";

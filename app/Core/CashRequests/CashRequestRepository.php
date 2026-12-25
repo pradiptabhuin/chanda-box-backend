@@ -13,7 +13,9 @@ use App\Notifications\CashRequestReviewed;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
 class CashRequestRepository implements CashRequestInterface
@@ -39,17 +41,18 @@ class CashRequestRepository implements CashRequestInterface
         ?string $note = null,
         PaymentMethod $method = PaymentMethod::Cash,
         ?string $utr = null,
+        ?UploadedFile $screenshot = null,
     ): CashRequest {
         $member ??= $requester;
         $details = ['amount' => $amount, 'method' => $method, 'utr' => $utr, 'note' => $note];
 
-        return DB::transaction(function () use ($requester, $event, $member, $details) {
+        return DB::transaction(function () use ($requester, $event, $member, $details, $screenshot) {
             if ($details['utr'] !== null) {
                 $this->ensureUtrIsUnused($event, $details['utr']);
             }
 
             if ($event->owner_id === $requester->id) {
-                $cashRequest = $this->newRequest($requester, $event, $member, $details, CashRequestStatus::Approved);
+                $cashRequest = $this->newRequest($requester, $event, $member, $details, CashRequestStatus::Approved, $screenshot);
                 $cashRequest->update(['reviewed_by' => $requester->id, 'reviewed_at' => now()]);
                 $this->recordContribution($cashRequest, $event, payer: $requester);
 
@@ -68,7 +71,7 @@ class CashRequestRepository implements CashRequestInterface
                 ]);
             }
 
-            $cashRequest = $this->newRequest($requester, $event, $member, $details, CashRequestStatus::Pending);
+            $cashRequest = $this->newRequest($requester, $event, $member, $details, CashRequestStatus::Pending, $screenshot);
 
             DB::afterCommit(fn () => $event->owner->notify(new CashRequestReceived($cashRequest)));
 
@@ -106,9 +109,14 @@ class CashRequestRepository implements CashRequestInterface
 
     public function cancel(CashRequest $cashRequest): CashRequest
     {
-        return $this->resolve($cashRequest, fn (CashRequest $locked) => $locked->update([
-            'status' => CashRequestStatus::Cancelled,
-        ]));
+        return $this->resolve($cashRequest, function (CashRequest $locked) {
+            $screenshot = $locked->screenshot;
+            $locked->update(['status' => CashRequestStatus::Cancelled, 'screenshot' => null]);
+
+            if ($screenshot !== null) {
+                DB::afterCommit(fn () => Storage::disk(CashRequest::SCREENSHOT_DISK)->delete($screenshot));
+            }
+        });
     }
 
     /**
@@ -139,10 +147,12 @@ class CashRequestRepository implements CashRequestInterface
         User $member,
         array $details,
         CashRequestStatus $status,
+        ?UploadedFile $screenshot,
     ): CashRequest {
         /** @var CashRequest $cashRequest */
         $cashRequest = $event->cashRequests()->create([
             ...$details,
+            'screenshot' => $screenshot?->store("payment-screenshots/{$event->id}", CashRequest::SCREENSHOT_DISK),
             'user_id' => $member->id,
             'requested_by' => $requester->id,
             'status' => $status,

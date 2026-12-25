@@ -3,17 +3,20 @@
 namespace App\Http\Requests\Payment;
 
 use App\Enums\PaymentMethod;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
 /**
  * Body of POST /events/{event}/cash-requests:
  * `{ "amount": 1001, "method"?: "cash"|"upi", "utr"?: "412345678901", "member_id"?: 12, "note"?: "..." }`.
- * A member reporting a UPI payment must send the 12-digit UTR from their UPI app; the owner may skip it.
+ * For UPI, the 12-digit UTR and a `screenshot` image (sent as multipart) are both optional proof.
  */
 class StoreCashRequestRequest extends ContributionRequest
 {
     public const MAX_AMOUNT = 10_000_000;
+
+    public const MAX_SCREENSHOT_KILOBYTES = 5120;
 
     protected function maxAmount(): int
     {
@@ -36,15 +39,21 @@ class StoreCashRequestRequest extends ContributionRequest
     public function rules(): array
     {
         $isUpi = $this->input('method') === PaymentMethod::Upi->value;
-        $isOwner = $this->event()->owner_id === $this->user()->id;
 
         return [
             ...parent::rules(),
             'method' => ['sometimes', Rule::enum(PaymentMethod::class)->only(PaymentMethod::organiserConfirmed())],
             'utr' => [
-                $isUpi && ! $isOwner ? 'required' : 'nullable',
+                'nullable',
                 Rule::prohibitedIf(! $isUpi),
                 'regex:/^[0-9]{12}$/',
+            ],
+            'screenshot' => [
+                'nullable',
+                Rule::prohibitedIf(! $isUpi),
+                'image',
+                'mimes:jpg,jpeg,png,webp',
+                'max:'.self::MAX_SCREENSHOT_KILOBYTES,
             ],
             'note' => ['nullable', 'string', 'max:250'],
         ];
@@ -71,9 +80,10 @@ class StoreCashRequestRequest extends ContributionRequest
     {
         return [
             ...parent::messages(),
-            'utr.required' => 'Enter the 12-digit UPI reference (UTR) from your UPI app.',
             'utr.regex' => 'The UPI reference (UTR) is the 12-digit number in your UPI app.',
             'utr.prohibited' => 'A UPI reference is only needed for UPI payments.',
+            'screenshot.prohibited' => 'A screenshot is only needed for UPI payments.',
+            'screenshot.max' => 'The screenshot must be 5 MB or smaller.',
         ];
     }
 
@@ -85,6 +95,11 @@ class StoreCashRequestRequest extends ContributionRequest
     public function utr(): ?string
     {
         return $this->validated('utr');
+    }
+
+    public function screenshot(): ?UploadedFile
+    {
+        return $this->file('screenshot');
     }
 
     public function note(): ?string

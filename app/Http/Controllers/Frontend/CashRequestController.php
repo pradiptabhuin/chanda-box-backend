@@ -41,6 +41,7 @@ class CashRequestController extends Controller
             $request->note(),
             $request->paymentMethod(),
             $request->utr(),
+            $request->screenshot(),
         );
 
         return (new CashRequestResource($cashRequest))->response()->setStatusCode(201);

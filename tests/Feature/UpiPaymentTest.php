@@ -13,13 +13,15 @@ use App\Notifications\CashRequestReviewed;
 use App\Notifications\PaidOnYourBehalf;
 use App\Notifications\PaymentReceived;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /**
- * Direct UPI: members pay the organiser's UPI ID from their own app, send the UTR,
- * and the organiser confirms it. The money never passes through the platform.
+ * Direct UPI: members pay the organiser's UPI ID from their own app, optionally send the UTR
+ * and a screenshot, and the organiser confirms it. The money never passes through the platform.
  */
 class UpiPaymentTest extends TestCase
 {
@@ -36,6 +38,8 @@ class UpiPaymentTest extends TestCase
         parent::setUp();
 
         Notification::fake();
+        Storage::fake('local');
+        Storage::fake('public');
 
         $this->owner = User::factory()->create(['first_name' => 'Ananya', 'last_name' => 'Roy']);
         $this->member = User::factory()->create(['first_name' => 'Arijit', 'last_name' => 'Sen']);
@@ -127,13 +131,69 @@ class UpiPaymentTest extends TestCase
         $this->getJson("/api/v1/events/{$this->event->id}")->assertJsonPath('data.total_collected', 1001);
     }
 
-    public function test_a_member_must_send_a_valid_utr(): void
+    public function test_the_utr_and_screenshot_are_both_optional(): void
     {
         $this->signIn($this->member);
 
-        $this->postJson($this->url(), ['amount' => 501, 'method' => 'upi'])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('utr');
+        $id = $this->postJson($this->url(), ['amount' => 501, 'method' => 'upi'])
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'pending')
+            ->assertJsonPath('data.utr', null)
+            ->assertJsonPath('data.screenshot_url', null)
+            ->json('data.id');
+
+        Notification::assertSentTo(
+            $this->owner,
+            CashRequestReceived::class,
+            fn (CashRequestReceived $notification) => ! str_contains($notification->body(), 'UTR'),
+        );
+
+        $this->signIn($this->owner);
+        $this->postJson("/api/v1/cash-requests/{$id}/approve")->assertOk();
+        $this->assertDatabaseHas('contributions', ['cash_request_id' => $id, 'payment_ref' => "UPI-{$id}"]);
+    }
+
+    public function test_the_owner_sees_the_screenshot_through_a_signed_link_and_withdrawing_deletes_it(): void
+    {
+        $this->signIn($this->member);
+
+        $id = $this->post($this->url(), [
+            'amount' => '1001',
+            'method' => 'upi',
+            'screenshot' => UploadedFile::fake()->image('gpay.png', 1080, 2400),
+        ], ['Accept' => 'application/json'])->assertCreated()->json('data.id');
+
+        $path = CashRequest::findOrFail($id)->screenshot;
+        Storage::disk('local')->assertExists($path);
+        Storage::disk('public')->assertMissing($path);
+
+        $this->signIn($this->owner);
+        $url = $this->getJson($this->url())->assertOk()->json('data.0.screenshot_url');
+        $this->assertStringContainsString($path, $url);
+        $this->assertStringContainsString('expiration=', $url);
+
+        $this->signIn($this->member);
+        $this->postJson("/api/v1/cash-requests/{$id}/cancel")->assertOk()->assertJsonPath('data.screenshot_url', null);
+        Storage::disk('local')->assertMissing($path);
+    }
+
+    public function test_the_screenshot_must_be_an_image_of_a_upi_payment(): void
+    {
+        $this->signIn($this->member);
+        $headers = ['Accept' => 'application/json'];
+
+        $this->post($this->url(), [
+            'amount' => 501, 'method' => 'upi', 'screenshot' => UploadedFile::fake()->create('proof.pdf', 10, 'application/pdf'),
+        ], $headers)->assertUnprocessable()->assertJsonValidationErrors('screenshot');
+        $this->post($this->url(), [
+            'amount' => 501, 'method' => 'cash', 'screenshot' => UploadedFile::fake()->image('proof.jpg'),
+        ], $headers)->assertUnprocessable()->assertJsonValidationErrors('screenshot');
+    }
+
+    public function test_a_utr_must_be_valid_when_sent(): void
+    {
+        $this->signIn($this->member);
+
         $this->postJson($this->url(), ['amount' => 501, 'method' => 'upi', 'utr' => '12345'])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('utr');
