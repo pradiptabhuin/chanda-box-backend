@@ -58,6 +58,8 @@ Route::prefix('v1')->group(function () {
             Route::get('{event}', 'show')->whereNumber('event');
             Route::put('{event}', 'update')->whereNumber('event');
             Route::put('{event}/status', 'updateStatus')->whereNumber('event');
+            Route::post('{event}/upi-qr', 'updateUpiQr')->whereNumber('event');
+            Route::delete('{event}/upi-qr', 'deleteUpiQr')->whereNumber('event');
             Route::get('{event}/members', 'members')->whereNumber('event');
             Route::delete('{event}/members/{member}', 'removeMember')->whereNumber(['event', 'member']);
             Route::get('{event}/contributions', 'contributions')->whereNumber('event');

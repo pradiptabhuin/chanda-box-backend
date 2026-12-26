@@ -13,8 +13,10 @@ use App\Models\EventMember;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
 class EventRepository implements EventInterface
@@ -67,7 +69,14 @@ class EventRepository implements EventInterface
     public function update(Event $event, array $data): Event
     {
         DB::transaction(function () use ($event, $data) {
-            $event->update(Arr::only($data, self::EVENT_FIELDS));
+            $event->fill(Arr::only($data, self::EVENT_FIELDS));
+
+            if ($event->isDirty('upi_id') && $event->upi_qr !== null) {
+                $this->deleteQrAfterCommit($event->upi_qr);
+                $event->upi_qr = null;
+            }
+
+            $event->save();
 
             if (array_key_exists('curriculum', $data)) {
                 $this->replaceCurriculum($event, $data['curriculum']);
@@ -75,6 +84,23 @@ class EventRepository implements EventInterface
         });
 
         return $this->findForUser($event->owner, $event->id);
+    }
+
+    public function setUpiQr(Event $event, ?UploadedFile $qr): Event
+    {
+        $previous = $event->upi_qr;
+        $event->update(['upi_qr' => $qr?->store("upi-qr/{$event->id}", Event::UPI_QR_DISK)]);
+
+        if ($previous !== null) {
+            $this->deleteQrAfterCommit($previous);
+        }
+
+        return $this->findForUser($event->owner, $event->id);
+    }
+
+    private function deleteQrAfterCommit(string $path): void
+    {
+        DB::afterCommit(fn () => Storage::disk(Event::UPI_QR_DISK)->delete($path));
     }
 
     public function changeStatus(Event $event, EventStatus $status): Event

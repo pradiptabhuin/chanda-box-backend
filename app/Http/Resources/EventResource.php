@@ -45,11 +45,13 @@ class EventResource extends JsonResource
             'my_contribution' => (float) ($this->my_contribution ?? 0),
             'accepts_online' => config('payments.route_enabled') && (bool) $this->owner_route_active,
             'accepts_upi' => $this->acceptsUpi(),
-            // Direct UPI to the organiser: the app opens `uri` with `&am=<amount>` appended.
+            // Direct UPI to the organiser: the app shows `uri` as a QR, with `&am=<amount>` appended.
             'upi' => $this->acceptsUpi() ? [
                 'upi_id' => $this->upi_id,
                 'payee_name' => $this->upiPayeeName(),
                 'uri' => $this->upiUri(),
+                // The organiser's own QR picture, when they uploaded one (it has no amount in it).
+                'qr_url' => $this->upiQrUrl(),
             ] : null,
             'my_role' => $this->owner_id === $request->user()?->id ? MemberRole::Owner : MemberRole::Member,
             'my_status' => $this->whenHas('my_status'),

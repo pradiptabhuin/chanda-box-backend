@@ -7,6 +7,7 @@ use App\Enums\EventScope;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Event\SaveEventRequest;
 use App\Http\Requests\Event\UpdateEventStatusRequest;
+use App\Http\Requests\Event\UpdateUpiQrRequest;
 use App\Http\Resources\ContributionResource;
 use App\Http\Resources\EventMemberResource;
 use App\Http\Resources\EventResource;
@@ -53,6 +54,24 @@ class EventController extends Controller
     public function update(SaveEventRequest $request, Event $event): EventResource
     {
         return new EventResource($this->eventInterface->update($event, $request->eventData()));
+    }
+
+    /**
+     * POST /events/{event}/upi-qr
+     */
+    public function updateUpiQr(UpdateUpiQrRequest $request, Event $event): EventResource
+    {
+        return new EventResource($this->eventInterface->setUpiQr($event, $request->qr()));
+    }
+
+    /**
+     * DELETE /events/{event}/upi-qr
+     */
+    public function deleteUpiQr(Event $event): EventResource
+    {
+        Gate::authorize('update', $event);
+
+        return new EventResource($this->eventInterface->setUpiQr($event, null));
     }
 
     /**

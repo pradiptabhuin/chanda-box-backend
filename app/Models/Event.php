@@ -11,18 +11,26 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * A chanda (collection drive), e.g. "Sarbojanin Durga Puja".
  */
 #[Fillable([
     'owner_id', 'name', 'description', 'location', 'proposed_amount',
-    'target_amount', 'upi_id', 'upi_payee_name', 'start_date', 'end_date', 'status',
+    'target_amount', 'upi_id', 'upi_payee_name', 'upi_qr', 'start_date', 'end_date', 'status',
 ])]
 class Event extends Model
 {
     /** @use HasFactory<EventFactory> */
     use HasFactory, SoftDeletes;
+
+    /**
+     * The organiser's QR code is only for people who can see the event, so it's reached through expiring links.
+     */
+    public const UPI_QR_DISK = 'local';
+
+    private const UPI_QR_LINK_HOURS = 24;
 
     /**
      * @return array<string, string>
@@ -52,6 +60,12 @@ class Event extends Model
     public function upiPayeeName(): string
     {
         return $this->upi_payee_name ?? $this->owner->name;
+    }
+
+    public function upiQrUrl(): ?string
+    {
+        return $this->upi_qr === null ? null : Storage::disk(self::UPI_QR_DISK)
+            ->temporaryUrl($this->upi_qr, now()->addHours(self::UPI_QR_LINK_HOURS));
     }
 
     /**

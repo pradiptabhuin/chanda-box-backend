@@ -9,6 +9,7 @@ use App\Models\Event;
 use App\Models\EventMember;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -39,11 +40,17 @@ interface EventInterface
     public function create(User $owner, array $data): Event;
 
     /**
-     * Update the event. A `curriculum` key replaces the whole programme.
+     * Update the event. A `curriculum` key replaces the whole programme. Changing the UPI ID
+     * deletes the uploaded QR code, which belongs to the old one.
      *
      * @param  EventData  $data
      */
     public function update(Event $event, array $data): Event;
+
+    /**
+     * Replace the organiser's uploaded UPI QR code, or remove it with null.
+     */
+    public function setUpiQr(Event $event, ?UploadedFile $qr): Event;
 
     /**
      * Close or reopen collection, or cancel the event. Cancelling is only allowed while nothing has

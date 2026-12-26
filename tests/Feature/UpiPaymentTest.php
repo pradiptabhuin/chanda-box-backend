@@ -16,6 +16,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -74,6 +75,56 @@ class UpiPaymentTest extends TestCase
             'start_date' => now()->addWeek()->toIso8601String(),
             'upi_id' => 'not-a-upi-id',
         ])->assertUnprocessable()->assertJsonValidationErrors('upi_id');
+    }
+
+    public function test_the_organiser_uploads_replaces_and_removes_a_qr_code_members_can_see(): void
+    {
+        $this->signIn($this->owner);
+        $this->uploadQr()->assertOk();
+        $first = $this->event->refresh()->upi_qr;
+        Storage::disk('local')->assertExists($first);
+
+        $this->uploadQr()->assertOk();
+        $second = $this->event->refresh()->upi_qr;
+        Storage::disk('local')->assertMissing($first);
+
+        $this->signIn($this->member);
+        $url = $this->getJson("/api/v1/events/{$this->event->id}")->assertOk()->json('data.upi.qr_url');
+        $this->assertStringContainsString($second, $url);
+
+        $this->signIn($this->owner);
+        $this->deleteJson("/api/v1/events/{$this->event->id}/upi-qr")->assertOk()->assertJsonPath('data.upi.qr_url', null);
+        Storage::disk('local')->assertMissing($second);
+    }
+
+    public function test_only_the_organiser_changes_the_qr_code_and_it_must_be_an_image_with_a_upi_id(): void
+    {
+        $this->signIn($this->member);
+        $this->uploadQr()->assertForbidden();
+        $this->deleteJson("/api/v1/events/{$this->event->id}/upi-qr")->assertForbidden();
+
+        $this->signIn($this->owner);
+        $this->uploadQr(UploadedFile::fake()->create('qr.pdf', 10, 'application/pdf'))
+            ->assertUnprocessable()->assertJsonValidationErrors('qr');
+
+        $this->event->update(['upi_id' => null]);
+        $this->uploadQr()->assertUnprocessable()->assertJsonValidationErrors('qr');
+    }
+
+    public function test_changing_the_upi_id_deletes_the_old_qr_code(): void
+    {
+        $this->signIn($this->owner);
+        $this->uploadQr()->assertOk();
+        $path = $this->event->refresh()->upi_qr;
+        $body = ['name' => 'Kali Puja', 'proposed_amount' => 501, 'start_date' => now()->addWeek()->toIso8601String()];
+
+        $this->putJson("/api/v1/events/{$this->event->id}", [...$body, 'upi_id' => 'kalipuja@okaxis'])->assertOk();
+        Storage::disk('local')->assertExists($path);
+
+        $this->putJson("/api/v1/events/{$this->event->id}", [...$body, 'upi_id' => 'new@okaxis'])
+            ->assertOk()
+            ->assertJsonPath('data.upi.qr_url', null);
+        Storage::disk('local')->assertMissing($path);
     }
 
     public function test_members_see_the_payee_before_paying(): void
@@ -254,6 +305,15 @@ class UpiPaymentTest extends TestCase
             $this->member,
             PaidOnYourBehalf::class,
             fn (PaidOnYourBehalf $notification) => str_contains($notification->body(), 'recorded a UPI payment of ₹701'),
+        );
+    }
+
+    private function uploadQr(?UploadedFile $file = null): TestResponse
+    {
+        return $this->post(
+            "/api/v1/events/{$this->event->id}/upi-qr",
+            ['qr' => $file ?? UploadedFile::fake()->image('qr.png', 800, 800)],
+            ['Accept' => 'application/json'],
         );
     }
 
